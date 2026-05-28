@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install validators
+        run: pip install pyyaml
+
+      - name: Validate pack.toml parses
+        run: python -c "import tomllib; tomllib.load(open('pack.toml','rb')); print('pack.toml OK')"
+
+      - name: Validate workflow YAML parses
+        run: |
+          python - <<'PY'
+          import sys, pathlib, yaml
+          root = pathlib.Path('workflows')
+          failed = False
+          for path in sorted(root.rglob('*.yaml')):
+              try:
+                  yaml.safe_load(path.read_text())
+                  print(f"OK  {path}")
+              except Exception as exc:
+                  print(f"ERR {path}: {exc}")
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: Validate manifest fields
+        run: |
+          python - <<'PY'
+          import sys, tomllib
+          manifest = tomllib.load(open('pack.toml','rb'))
+          required_top = ['schema', 'id', 'version', 'kind', 'title', 'description']
+          missing = [k for k in required_top if k not in manifest]
+          if missing:
+              print(f"missing required top-level keys: {missing}")
+              sys.exit(1)
+          if manifest['schema'] != 'animus.pack.v1':
+              print(f"unexpected schema: {manifest['schema']}")
+              sys.exit(1)
+          if manifest['id'] != 'animus.organization-meetings':
+              print(f"unexpected id: {manifest['id']}")
+              sys.exit(1)
+          for section in ('compatibility', 'subjects', 'workflows', 'permissions'):
+              if section not in manifest:
+                  print(f"missing required section: [{section}]")
+                  sys.exit(1)
+          exports = manifest['workflows'].get('exports', [])
+          if not exports:
+              print("workflows.exports must list at least one workflow")
+              sys.exit(1)
+          for ref in exports:
+              if not ref.startswith(manifest['id'] + '/'):
+                  print(f"exported workflow {ref!r} must be prefixed with pack id {manifest['id']!r}")
+                  sys.exit(1)
+          print("manifest OK")
+          PY
